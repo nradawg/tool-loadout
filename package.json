@@ -1,0 +1,22 @@
+{
+  "name": "tool-loadout",
+  "version": "0.1.0",
+  "description": "Per-turn tool-schema selection that cannot orphan a prior call or silently break the cached prefix, and that refuses to choose between a cache write and a lost capability on your behalf.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": { "build": "tsc", "prepack": "npm run build", "test": "vitest run" },
+  "keywords": ["llm", "tools", "tool-use", "prompt-cache", "agents", "schema"],
+  "author": "Nick Raddon",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/nradawg/tool-loadout.git" },
+  "engines": { "node": ">=18" },
+  "devDependencies": { "@types/node": "^26.1.2", "typescript": "^5.5.0", "vitest": "^2.0.0" }
+}
