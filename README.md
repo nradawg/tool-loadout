@@ -20,6 +20,35 @@ send({ tools: plan.order.map(schemaFor), messages });
 // plan.epoch goes into the next turn.
 ```
 
+## From the transcript and the tool definitions you already have
+
+Nobody has a `references` array or a `revision` per tool. What you have is a transcript in a provider's wire format and the tool definitions you send with it. Hand-written glue between those and the planner is where the guarantees leak: a transcript walk that reads `tool_calls` and forgets content blocks pins nothing, and a revision typed in by hand does not change when the description does.
+
+```ts
+import { catalogFromTools, planLoadout, scanTranscript } from 'tool-loadout';
+
+const { catalog, select } = catalogFromTools(tools, {
+  countTokens: (definition) => countedOnce.get(definition), // still yours
+  requires: { commit: ['begin'] },                          // no provider format carries these
+});
+
+const scan = scanTranscript(messages); // after compaction
+if (scan.unmatchedResults.length > 0) throw new Error('compaction split a call from its result');
+
+const plan = planLoadout({ catalog, references: scan.references, candidates, budget, epoch });
+send({ tools: select(plan.order), messages });
+```
+
+`scanTranscript` reads Anthropic Messages (`tool_use` and `server_tool_use` blocks), OpenAI Chat Completions (`tool_calls`, legacy `function_call`), OpenAI Responses input items (`function_call`, `custom_tool_call`), and Vercel AI SDK `tool-call` parts. It reads them by structure, so no SDK is imported and a transcript that mixes formats after a provider fallback is read in one pass. A shape it does not recognise contributes nothing. A call with no name throws, because skipping it would unpin a tool without telling you.
+
+`unmatchedResults` is the other half of the backward direction. Compaction that evicts an assistant message and keeps the user message that answered it leaves a result with no call. The provider rejects that request outright, and the tool it belonged to is no longer pinned, so it is worth catching before the plan rather than in a 400.
+
+`catalogFromTools` accepts Anthropic, MCP, OpenAI Responses, and OpenAI Chat Completions definitions and derives each `revision` with `revisionOf`, a hash of the definition as serialized. Edit a description and the next turn reports `revisionDrift` without anyone bumping a string. Two details are deliberate. Key order is hashed as given, not canonicalised, because the provider caches the bytes it was sent and a re-ordered schema is a different prefix. A top-level `cache_control` is left out, because the breakpoint marker moves to whichever tool is last and hashing it would report drift on a tool every time the block grew past it.
+
+Anthropic `mcp_tool_use` blocks are ignored: those tools are defined by the connector's server entry, not by a schema in the tool block, so the catalog has nothing for them to pin. Gemini `functionCall` parts are not read yet.
+
+`npm run example` runs [`examples/agent-loop.mjs`](examples/agent-loop.mjs), a three-turn loop with a scripted model that hits a real `budgetConflict`, rebuilds, and catches a bad compaction.
+
 ## Two directions, and they pull against each other
 
 Picking tools per turn looks like ranking. Sort the catalog by relevance, take tools until the budget runs out, send them. That is a few lines and it is wrong in two directions at once.
@@ -91,7 +120,7 @@ Given the old block `[zzz, aaa, bbb]` and a rebuild that keeps `zzz` and `aaa` a
 - sorted by name: `[aaa, ccc, zzz]`, shared prefix 0, write the whole block
 - this module: `[zzz, aaa, ccc]`, shared prefix 2, write 1 tool
 
-The rule is to keep the longest leading run of the old order whose members all survive, then the remaining survivors in their old relative order, then the new tools. New mandatory tools go before new optional ones, on the theory that a pinned tool is the least likely thing to ever be released and putting it early makes the next rebuild's surviving run longer. That last part is speculative and only ever breaks ties the first two rules left open.
+The rule is to keep the longest leading run of the old order whose members all survive, then the remaining survivors in their old relative order, then the new tools. New mandatory tools go before new optional ones, on the theory that a pinned tool is the least likely thing to ever be released and putting it early makes the next rebuild's surviving run longer. New optional tools then go in rank order, for the same reason: the tier you wanted most is the one most likely to be called and pinned. Name order would put a rank 2 `calendar` ahead of a rank 1 `search`, and the rebuild that later drops `calendar` would reuse nothing. That last part is speculative and only ever breaks ties the first two rules left open.
 
 The shared run is matched on name, revision, and token count together. Comparing names alone reports a hit for a block whose third tool has a rewritten description, and the provider will not honour it because the bytes differ.
 
@@ -117,7 +146,7 @@ Every one of these throws `LoadoutError` with a `code`, rather than degrading:
 
 **Token counts are yours to supply and there is no estimator.** A tool block is charged on every request in the conversation, so an estimate that is 15 percent low is 15 percent low forever, and the first symptom is a rejected request rather than a slightly wrong number. `blockOverhead` covers the framing, and it is charged as written whenever the block changes, because the closing half of it sits behind the last tool.
 
-**The cache model is a prefix model, not a provider model.** It assumes the tool block is serialized ahead of the messages, in the order given, and that a shared leading run is what gets reused. Providers differ in block granularity and in minimum cacheable length, and some will not cache a prefix below a threshold at all. Treat `reusedPrefixTokens` and `writtenTokens` as an upper bound on what you can save, not as a billing statement.
+**The cache model is a prefix model, not a provider model.** It assumes the tool block is serialized ahead of the messages, in the order given, and that a shared leading run is what gets reused. Providers differ in block granularity and in minimum cacheable length, and some will not cache a prefix below a threshold at all. Treat `reusedPrefixTokens` and `writtenTokens` as an upper bound on what you can save, not as a billing statement. Both numbers are about the tool block only. On providers that order the prefix as tools, then system, then messages, everything behind the tool block is written again whenever the block changes, an append included, so an `extended` plan is cheap in tool tokens and not in transcript tokens. Where the provider can load a deferred tool into the conversation instead of the prefix (Anthropic's tool search with `defer_loading`), that route avoids the write altogether and this module is for the tools you keep in the block.
 
 **The fork is decided one turn at a time.** When rebuilding buys no extra tier this turn, the plan stays in the epoch, even though rebuilding would free tokens that the next three turns will want. There is no lookahead, because that would need a model of future candidate distributions that the caller has and this module does not. If you know a large tier is coming, rebuild ahead of it by passing `epoch: null`.
 
@@ -131,7 +160,7 @@ Every one of these throws `LoadoutError` with a `code`, rather than degrading:
 
 ```bash
 npm install
-npm test   # 82 tests: closure, tier admission, epoch growth, prefix reuse, drift, refusals
+npm test   # 114 tests: closure, tier admission, epoch growth, prefix reuse, drift, refusals, adapters
 ```
 
 Several tests run a naive implementation alongside the real one and assert they disagree: the naive selector drops a pinned tool for a ranked one, admits a 30 token tool that costs 230, skips an expensive tier to take a cheap one behind it, and sorts a rebuilt block into zero prefix reuse.

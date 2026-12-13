@@ -80,18 +80,25 @@ export function prefixTokens(previous: readonly EpochEntry[], shared: number): n
  *   2. Append the remaining survivors in their old relative order. They are
  *      being rewritten either way, and preserving relative order costs
  *      nothing while keeping the diff small for anyone reading it.
- *   3. Append the newly admitted tools last, mandatory ones first.
+ *   3. Append the newly admitted tools last, mandatory ones first, then the
+ *      rest by rank when `ranks` is given.
  *
  * Step three is the speculative half and is deliberately weak: a pinned tool
  * is the least likely thing to ever be released, so placing it early makes the
- * next rebuild's surviving run longer. It is a guess about future turns, so it
- * only ever breaks ties that steps one and two left open.
+ * next rebuild's surviving run longer. The same guess orders the optional
+ * tools: the tier the caller wanted most is the one most likely to be called
+ * and pinned, so it goes ahead of the tier that was only just affordable.
+ * Sorting them by name instead puts a rank 2 `calendar` in front of a rank 1
+ * `search`, and the next rebuild that drops `calendar` then reuses nothing.
+ * It is a guess about future turns, so it only ever breaks ties that steps one
+ * and two left open. Tools without a rank (dependencies) go last, by name.
  */
 export function orderRebuiltBlock(
   previousOrder: readonly string[],
   survivors: ReadonlySet<string>,
   additions: ReadonlySet<string>,
   mandatory: ReadonlySet<string>,
+  ranks?: ReadonlyMap<string, number>,
 ): string[] {
   const order: string[] = [];
   const placed = new Set<string>();
@@ -119,7 +126,14 @@ export function orderRebuiltBlock(
 
   const fresh = [...additions].filter((name) => !placed.has(name));
   const pinnedFirst = fresh.filter((name) => mandatory.has(name)).sort(byName);
-  const rest = fresh.filter((name) => !mandatory.has(name)).sort(byName);
+  const rankOf = (name: string): number => ranks?.get(name) ?? Number.POSITIVE_INFINITY;
+  const rest = fresh
+    .filter((name) => !mandatory.has(name))
+    .sort((a, b) => {
+      const left = rankOf(a);
+      const right = rankOf(b);
+      return left === right ? byName(a, b) : left < right ? -1 : 1;
+    });
   order.push(...pinnedFirst, ...rest);
 
   return order;
