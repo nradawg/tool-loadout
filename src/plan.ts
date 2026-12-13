@@ -266,6 +266,7 @@ function materialize(
   mandatory: ReadonlySet<string>,
   index: ReadonlyMap<string, NormalizedSpec>,
   blockOverhead: number,
+  ranks: ReadonlyMap<string, number>,
 ): Materialized {
   const previousOrder = previous.map((entry) => entry.name);
   const previousNames = new Set(previousOrder);
@@ -275,8 +276,8 @@ function materialize(
 
   const order =
     mode === 'keep'
-      ? [...previousOrder, ...orderRebuiltBlock([], new Set(), additions, mandatory)]
-      : orderRebuiltBlock(previousOrder, survivors, additions, mandatory);
+      ? [...previousOrder, ...orderRebuiltBlock([], new Set(), additions, mandatory, ranks)]
+      : orderRebuiltBlock(previousOrder, survivors, additions, mandatory, ranks);
 
   const blockTokens = blockOverhead + sumTokens(index, order);
   const shared = sharedPrefixLength(previous, order, index);
@@ -474,6 +475,7 @@ export function planLoadout(input: LoadoutInput): LoadoutPlan {
         pinnedSet,
         index,
         blockOverhead,
+        candidateRanks,
       );
       const keepShape = materialize(
         'keep',
@@ -483,6 +485,7 @@ export function planLoadout(input: LoadoutInput): LoadoutPlan {
         pinnedSet,
         index,
         blockOverhead,
+        candidateRanks,
       );
       const tierText =
         blockedTier === undefined
@@ -519,6 +522,7 @@ export function planLoadout(input: LoadoutInput): LoadoutPlan {
     pinnedSet,
     index,
     blockOverhead,
+    candidateRanks,
   );
 
   // Provenance for anything that is in the block without having been asked

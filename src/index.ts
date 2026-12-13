@@ -75,6 +75,19 @@
  */
 
 export { planLoadout } from './plan.js';
+export {
+  catalogFromTools,
+  referencesFromMessages,
+  revisionOf,
+  scanTranscript,
+  toolName,
+} from './adapters.js';
+export type {
+  CatalogFromToolsOptions,
+  ToolCatalog,
+  TranscriptScan,
+  UnmatchedResult,
+} from './adapters.js';
 export { indexCatalog, toolClosure, closureCost, sumTokens } from './closure.js';
 export {
   byName,
